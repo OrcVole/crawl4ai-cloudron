@@ -1,4 +1,4 @@
-<upstream>0.9.5</upstream>
+<upstream>0.9.6</upstream>
 
 # Crawl4AI
 

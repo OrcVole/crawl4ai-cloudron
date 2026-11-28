@@ -1,4 +1,4 @@
-# crawl4ai-cloudron: upstream's deploy/docker/config.yml at v0.9.5, with one change (max_pages
+# crawl4ai-cloudron: upstream's deploy/docker/config.yml at v0.9.6, with one change (max_pages
 # 10, was 40; docs/decisions/0005-state-concurrency-and-memory.md). Everything else is upstream's
 # own defaults, unmodified. Loaded by start.sh; see docs/decisions/0005 for the merge mechanism.
 
@@ -17,7 +17,7 @@ app:
 
 # Default LLM Configuration
 llm:
-  provider: "openai/gpt-4o-mini"
+  provider: "openai/gpt-6-luna"
   # api_key: sk-...  # If you pass the API key directly (not recommended)
 
 # Redis Configuration

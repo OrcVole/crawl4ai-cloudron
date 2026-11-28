@@ -8,15 +8,15 @@
 
 # ARG documents which upstream release this digest was resolved from. The build is pinned by
 # DIGEST, not by this ARG or a tag: Docker Hub tags can be reassigned, so the digest below was
-# resolved from the v0.9.5 GitHub release (a security release) with skopeo on 2026-10-16.
-ARG C4AI_VERSION=0.9.5
+# resolved from the v0.9.6 GitHub release (a security release) with skopeo on 2026-11-28.
+ARG C4AI_VERSION=0.9.6
 
-# Stage 1: upstream's own image. Source of /usr/local (Python 3.12.15 + the crawl4ai package),
+# Stage 1: upstream's own image. Source of /usr/local (Python 3.12.16 + the crawl4ai package),
 # /app (the API server), and the Playwright browser cache.
-FROM docker.io/unclecode/crawl4ai@sha256:0b05666882bfb67f45d559a5b827839c54127b74aedd723f8ab338a3571b5fc9 AS upstream
+FROM docker.io/unclecode/crawl4ai@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68 AS upstream
 
-# Official Node.js 24.22.1 (security release 2026-10-20), glibc build; source of the replacement driver node.
-FROM docker.io/library/node:24.22.1-bookworm-slim@sha256:2dd9a4f758e173b65fee15388f7706af6fb01ef50cf7a2c0538711d67a6981ae AS officialnode
+# Official Node.js 24.22.3 (security release 2026-11-10), glibc build; source of Patchright's replacement driver node.
+FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS officialnode
 
 # Stage 2: the Cloudron base image. This is the ONLY stage that ships.
 # 6.0.1 (Ubuntu 26.04, glibc 2.43; the security patch of 2026-10-21 over 6.0.0, which was resolved with
@@ -62,29 +62,35 @@ RUN set -eux; \
 # (CVE-2025-47273). PyJWT is unreachable here too (start.sh forces security.jwt_enabled=False,
 # so nothing calls it), but the fix is one line and safe: bump in place, don't wait for upstream's
 # next image. Pure-Python packages only, no native rebuild risk; the build gate below still fails
-# the build if this broke anything.
+# the build if this broke anything. msgpack left this line in 1.0.6: upstream's 0.9.6 image carries
+# it only inside pip (removed below) and nothing imports it.
 #
 # pip itself is then removed. Nothing at runtime calls it (crawl4ai's own "pip install ..." strings
 # are error-message hints only), and its vendored copies (pip/_vendor/vendor.txt lists msgpack
 # 1.1.2 and setuptools 70.3.0) kept the fixed CVEs visible to scanners after the real packages were
 # bumped. A package manager in a read-only runtime image is dead weight anyway.
 RUN /usr/local/bin/python3 -m pip install --no-cache-dir --upgrade \
-    "PyJWT>=2.13.0" "msgpack>=1.2.1" "setuptools>=78.1.1" \
+    "PyJWT>=2.13.0" "setuptools>=78.1.1" \
  && /usr/local/bin/python3 -m pip uninstall -y pip \
  && ! /usr/local/bin/python3 -c "import pip" 2>/dev/null \
  && ! ls /usr/local/bin/pip* 2>/dev/null
 
-# --- Node.js security release (CVE-2026-111497 Brotli RCE, TLS hostname bypasses, CA store): Playwright
-# and Patchright each bundle their own node (24.21.0) in driver/. Replace both with the official 24.22.1
-# binary (stage "officialnode") and fail the build if either does not report it.
+# --- Node.js in the browser drivers: Playwright and Patchright each bundle their own node in driver/.
+# Upstream 0.9.6 ships Playwright's driver on Node 26.13.1 (security release 2026-11-10), which is kept as
+# upstream built it. Patchright's driver still bundles 24.22.1, so it is replaced with the official 24.22.3
+# binary (stage "officialnode", security release 2026-11-10). The build fails unless each driver reports
+# exactly the expected version, so an upstream change here is looked at rather than silently overridden.
 COPY --from=officialnode /usr/local/bin/node /tmp/node-official
 RUN set -eu; \
+    sp=/usr/local/lib/python3.12/site-packages; \
     for d in playwright patchright; do \
-      t=/usr/local/lib/python3.12/site-packages/$d/driver/node; \
-      [ -f "$t" ] || { echo "FATAL: $t missing"; exit 1; }; \
-      install -m 0755 /tmp/node-official "$t"; \
-      [ "$("$t" --version)" = "v24.22.1" ] || { echo "FATAL: $t is not v24.22.1"; exit 1; }; \
-      echo "gate: $d driver node $("$t" --version)"; \
+      [ -f "$sp/$d/driver/node" ] || { echo "FATAL: $sp/$d/driver/node missing"; exit 1; }; \
+    done; \
+    install -m 0755 /tmp/node-official "$sp/patchright/driver/node"; \
+    for pair in playwright:v26.13.1 patchright:v24.22.3; do \
+      d=${pair%:*}; want=${pair#*:}; got="$("$sp/$d/driver/node" --version)"; \
+      [ "$got" = "$want" ] || { echo "FATAL: $d driver node is $got, expected $want"; exit 1; }; \
+      echo "gate: $d driver node $got"; \
     done; \
     rm -f /tmp/node-official
 
