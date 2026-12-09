@@ -15,16 +15,34 @@ ARG C4AI_VERSION=0.9.6
 # /app (the API server), and the Playwright browser cache.
 FROM docker.io/unclecode/crawl4ai@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68 AS upstream
 
-# Official Node.js 24.22.3 (security release 2026-11-10), glibc build; source of Patchright's replacement driver node.
-FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS officialnode
+# Official Node.js 24.24.0 (security release 2026-12-07) from nodejs.org, checked against the release's SHASUMS256.txt,
+# whose signature was verified with the Node release keys (estate evidence). Same paths as the official Docker image.
+# Source of Patchright's replacement driver node.
+FROM docker.io/cloudron/base:6.0.2@sha256:3b2c72e405f6e04abd52d22fc285e08710df9e6bdaef3c1850b0c27f00d5bc7b AS officialnode
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+RUN set -eux; curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner; rm /tmp/node.tar.xz; \
+    /usr/local/bin/node --version
+
+# Official Node.js 26.15.0 (security release 2026-12-07), same method and checks as the 24.24.0 stage above.
+# Source of Playwright's replacement driver node (Playwright's driver runs on the 26 line).
+FROM docker.io/cloudron/base:6.0.2@sha256:3b2c72e405f6e04abd52d22fc285e08710df9e6bdaef3c1850b0c27f00d5bc7b AS officialnode26
+ARG NODE_VERSION=26.15.0
+ARG NODE_SHA256=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+RUN set -eux; curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner; rm /tmp/node.tar.xz; \
+    /usr/local/bin/node --version
 
 # Stage 2: the Cloudron base image. This is the ONLY stage that ships.
-# 6.0.1 (Ubuntu 26.04, glibc 2.43; the security patch of 2026-10-21 over 6.0.0, which was resolved with
-# skopeo on 2026-10-16). Moved from 5.1.0 by
+# 6.0.2 (Ubuntu 26.04, glibc 2.43; an Ubuntu snapshot refresh over 6.0.1, resolved with skopeo on
+# 2026-12-09; 6.0.1 was the security patch of 2026-10-21 over 6.0.0). Moved from 5.1.0 by
 # estate/doctrine/base-6-migration.md. crawl4ai uses none of the base's own runtimes: Python comes
 # from the upstream image (copied under /usr/local, ahead of the base's python3.14 on PATH), and the
 # package never used the base's Node (base 6 has none, so nothing changes there).
-FROM docker.io/cloudron/base:6.0.1@sha256:7b1e729960c3ca312d26e886917ba89483241bba0219ff292858e10d9d5768ee
+FROM docker.io/cloudron/base:6.0.2@sha256:3b2c72e405f6e04abd52d22fc285e08710df9e6bdaef3c1850b0c27f00d5bc7b
 
 ARG C4AI_VERSION
 LABEL org.opencontainers.image.version="${C4AI_VERSION}" \
@@ -76,23 +94,25 @@ RUN /usr/local/bin/python3 -m pip install --no-cache-dir --upgrade \
  && ! ls /usr/local/bin/pip* 2>/dev/null
 
 # --- Node.js in the browser drivers: Playwright and Patchright each bundle their own node in driver/.
-# Upstream 0.9.6 ships Playwright's driver on Node 26.13.1 (security release 2026-11-10), which is kept as
-# upstream built it. Patchright's driver still bundles 24.22.1, so it is replaced with the official 24.22.3
-# binary (stage "officialnode", security release 2026-11-10). The build fails unless each driver reports
+# Upstream 0.9.6 ships Playwright's driver on Node 26.13.1 (security release 2026-11-10) and Patchright's on 24.22.1.
+# Both are replaced with the official 7 December 2026 security releases: Playwright's with 26.15.0 (stage
+# "officialnode26"), Patchright's with 24.24.0 (stage "officialnode"). The build fails unless each driver reports
 # exactly the expected version, so an upstream change here is looked at rather than silently overridden.
-COPY --from=officialnode /usr/local/bin/node /tmp/node-official
+COPY --from=officialnode   /usr/local/bin/node /tmp/node-official
+COPY --from=officialnode26 /usr/local/bin/node /tmp/node-official26
 RUN set -eu; \
     sp=/usr/local/lib/python3.12/site-packages; \
     for d in playwright patchright; do \
       [ -f "$sp/$d/driver/node" ] || { echo "FATAL: $sp/$d/driver/node missing"; exit 1; }; \
     done; \
     install -m 0755 /tmp/node-official "$sp/patchright/driver/node"; \
-    for pair in playwright:v26.13.1 patchright:v24.22.3; do \
+    install -m 0755 /tmp/node-official26 "$sp/playwright/driver/node"; \
+    for pair in playwright:v26.15.0 patchright:v24.24.0; do \
       d=${pair%:*}; want=${pair#*:}; got="$("$sp/$d/driver/node" --version)"; \
       [ "$got" = "$want" ] || { echo "FATAL: $d driver node is $got, expected $want"; exit 1; }; \
       echo "gate: $d driver node $got"; \
     done; \
-    rm -f /tmp/node-official
+    rm -f /tmp/node-official /tmp/node-official26
 
 # --- Build gate: fail the BUILD, not the first boot, if the copied tree does not import or the
 # server module does not construct. Mirrors wger's build-shape gate (docs/decisions/0001).

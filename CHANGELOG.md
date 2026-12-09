@@ -1,5 +1,11 @@
 # Changelog
 
+[1.0.7]
+
+- Node.js 24.24.0 (upstream security release of 7 December 2026), used for Patchright's browser driver, which this package replaces with the official build.
+- Node.js 26.15.0 (upstream security release of 7 December 2026) now also replaces Playwright's browser driver, which was 26.13.1 as upstream ships it.
+- Base image cloudron/base 6.0.2 (Ubuntu security updates).
+
 [1.0.6]
 
 - Update Crawl4AI to 0.9.6, a security release that upstream says closes eleven coordinated-disclosure
